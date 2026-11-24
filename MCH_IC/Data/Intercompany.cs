@@ -1483,7 +1483,7 @@ namespace Inter_Hechiz.Data
         {
             string BdHechizo = string.Empty;
             string BdDest = string.Empty;
-            string QueryFactProveEn = string.Empty; ///consulta por las facturas relacionadas 
+            string QueryFactNC = string.Empty; ///consulta por las facturas relacionadas 
             string QueryNC = string.Empty; // consulta por las ordenes de compra que se convertiran en facturas de proveedor
             string QueryDetNC = string.Empty; // En este caso consulta las lineas de el origen ya que pueden cambiar sus lineas y sus cantidades
 
@@ -1498,7 +1498,7 @@ namespace Inter_Hechiz.Data
                 BdHechizo = ConsultarBD("ORIGEN");
                 BdDest = ConsultarBD(bdDestino);
                 string sBD_destino;
-                if (bdDestino == "desampa")
+                if (bdDestino == "desampa" || bdDestino == "jjmax" || bdDestino == "metropoli")
                 {
                     sBD_destino = BdDest;
                 }
@@ -1507,9 +1507,10 @@ namespace Inter_Hechiz.Data
                     sBD_destino = bdDestino;
                 }
 
+
                 string CardCode = ConsultarCardCode(sBD_destino);
                 string Ccode = ConsultarCardCode("HECHIZO");
-                QueryFactProveEn = $@"SELECT DISTINCT
+                QueryFactNC = $@"SELECT DISTINCT
                                      EF.""DocEntry"" 
                                      ,""DocNum""   
                                      ,DF.""BaseEntry""
@@ -1549,7 +1550,7 @@ namespace Inter_Hechiz.Data
 
                 using (OdbcConnection conn = new OdbcConnection(Conexion.strCon))
                 {
-                    OdbcCommand CmD = new OdbcCommand(QueryFactProveEn, conn);
+                    OdbcCommand CmD = new OdbcCommand(QueryFactNC, conn);
 
                     conn.Open();
 
@@ -1565,7 +1566,7 @@ namespace Inter_Hechiz.Data
 
                                     JObject JsonObject = new JObject();
 
-                                    int En_Entry = Convert.ToInt32(dr["DocEntry"]);
+                                    int En_Entry = Convert.ToInt32(dr["DocEntry"]);//NC
                                     int DocNum = Convert.ToInt32(dr["DocNum"]);
                                     int BaseEntry = Convert.ToInt32(dr["BaseEntry"]);
 

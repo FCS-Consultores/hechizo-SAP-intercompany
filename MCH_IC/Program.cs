@@ -19,10 +19,10 @@ namespace Inter_Hechiz
 
             RegistroLog objRegistraLog = new RegistroLog();
             Data.Intercompany.SINCROERROR_V2();
-            
-            
+
+
             #region fabricanteGEN
-            
+
             Data.Intercompany.Fabricante(Conexion.BD_sur, Conexion.token_sur);
             Data.Intercompany.Fabricante(Conexion.BD_omdo, Conexion.token_omdo);
             Data.Intercompany.Fabricante(Conexion.BD_nedn, Conexion.token_nedn);
@@ -253,7 +253,7 @@ namespace Inter_Hechiz
             Data.Intercompany.CrearSOCIOTODAS(Conexion.BD_desampa, Conexion.BD_metropoli, Conexion.token_metropoli);
 
             #endregion
-            
+
             #region enviar socios a jjmax
 
             Data.Intercompany.CrearSOCIOTODAS(Conexion.BD_jjmax, Conexion.BD_hogar, Conexion.token_hogarn);
@@ -319,7 +319,7 @@ namespace Inter_Hechiz
             Data.Intercompany.ActualizaSOCIOTODAS(Conexion.BD_sur, Conexion.BD_metropoli, Conexion.token_metropoli);
 
             #endregion
-             
+
             #region actualizar socios desde Omdo
 
             Data.Intercompany.ActualizaSOCIOTODAS(Conexion.BD_omdo, Conexion.BD_hogar, Conexion.token_hogarn);
@@ -488,7 +488,7 @@ namespace Inter_Hechiz
 
             #endregion
 
-            
+
             #region CrearVendedores
 
             Data.Intercompany.Crearvendedores("hogar");
@@ -521,7 +521,7 @@ namespace Inter_Hechiz
 
             #endregion
 
-           
+
 
             #region CrearEmpleados
 
@@ -570,14 +570,14 @@ namespace Inter_Hechiz
             Data.Intercompany.ProcesarSolictComp("metropoli", Conexion.token_hechizo);
 
             #endregion
-         
+
 
             #region Convertir todas las solicitudes de compra a OrdVenta  (Proceso interno Hechizo, no es entre demás empresas)
 
             Data.Intercompany.ProcesarEnOrdVentaHechizo(Conexion.token_hechizo);
 
             #endregion
- 
+
 
             #region Procesa las ord venta de Hechizo a Ord Compra en las sucursales (tomando como documento base las solicitudes de la sucursal de destino)
 
