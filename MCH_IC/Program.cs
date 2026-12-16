@@ -19,8 +19,7 @@ namespace Inter_Hechiz
 
             RegistroLog objRegistraLog = new RegistroLog();
             Data.Intercompany.SINCROERROR_V2();
-
-
+            
             #region fabricanteGEN
 
             Data.Intercompany.Fabricante(Conexion.BD_sur, Conexion.token_sur);
@@ -570,7 +569,7 @@ namespace Inter_Hechiz
             Data.Intercompany.ProcesarSolictComp("metropoli", Conexion.token_hechizo);
 
             #endregion
-
+          
 
             #region Convertir todas las solicitudes de compra a OrdVenta  (Proceso interno Hechizo, no es entre demás empresas)
 
@@ -596,7 +595,7 @@ namespace Inter_Hechiz
             //Data.Intercompany.ProcesarEnOrdCompraV2("desampa", Conexion.token_desampa); 
 
             #endregion
-
+                         
             #region Replica la actualización de las ordVenta de Hechizo en las OrdCompra en las sucursales
 
             Data.Intercompany.ActualizarEnOrdCompra("hogar", Conexion.token_hogarn);
@@ -665,7 +664,7 @@ namespace Inter_Hechiz
 
 
             #endregion
-
+            
             #region Replica la actualizacion de las NCdeudor de Hechizo en las NCProveedor en las sucursales
 
             Data.Intercompany.ActualizarEnNotaCredProvee("hogar", Conexion.token_hechizo);

@@ -1504,7 +1504,7 @@ namespace Inter_Hechiz.Data
                 }
                 else
                 {
-                    sBD_destino = bdDestino;
+                    sBD_destino = bdDestino.ToUpper();
                 }
 
 
@@ -5511,20 +5511,33 @@ namespace Inter_Hechiz.Data
 
                 BdHechizo = ConsultarBD("ORIGEN");
                 BdDest = ConsultarBD(bdDestino);
-                string CardCode = ConsultarCardCode(bdDestino.ToUpper());
+                string sBD_destino;
+                if (bdDestino == "desampa" || bdDestino == "jjmax" || bdDestino == "metropoli")
+                {
+                    sBD_destino = BdDest;
+                }
+                else
+                {
+                    sBD_destino = bdDestino.ToUpper();
+                }
+
+
+                string CardCode = ConsultarCardCode(sBD_destino);
+                //string CardCode = ConsultarCardCode(bdDestino.ToUpper());
 
                 QueryOrdComp = $@"SELECT 
-                                ""DocEntry"" 
+                                EF.""DocEntry"" 
                                 ,""DocNum"" 
                                 ,""Comments""
                                 ,""DocDueDate""
                                 ,""TrnspCode"" AS ""TransportationCode""
                                 ,""NumAtCard""
                                 ,""PayToCode""
-                                ,""Address""
+                                ,EF.""Address""
                                 ,""U_DocEntryDestino""
-                                FROM {BdHechizo}.ORIN
-                                EF WHERE ""CANCELED"" = 'N'  AND ""DocStatus"" = 'O' AND ""U_Actualiza"" = 'Y' AND ""CardCode"" = '{CardCode}' "; //""DiscPrcnt"" AS ""DiscountPercent"" NO palicar para actualizar
+                                FROM {BdHechizo}.ORIN EF
+                                JOIN {BdHechizo}.RIN1 DF ON EF.""DocEntry"" = DF.""DocEntry"" 
+                                 WHERE ""CANCELED"" = 'N'  AND ""DocStatus"" = 'C' AND ""U_Actualiza"" = 'Y' AND DF.""BaseType"" = 13 AND( ""U_OrigenIntercompany"" = '{BdDest}' OR ""CardCode""  = '{CardCode}')"; //""DiscPrcnt"" AS ""DiscountPercent"" NO palicar para actualizar
 
 
                 using (OdbcConnection conn = new OdbcConnection(Conexion.strCon))
