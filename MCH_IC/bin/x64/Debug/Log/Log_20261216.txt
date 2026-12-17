@@ -1,0 +1,5 @@
+﻿[14:24:15 PM] [DIFERENCIA DE PRECIOS - ACTUALIZACION] BDOrigen: 10071_HECHIZO_DEP_TEST1, DocEntryOrigen: 5527 | BDDestino: 10071_HOGAR_IDEAL_TEST, DocEntryDestino: 1589
+  LineNum:    4 | ItemCode: J26-PT               | Precio enviado:    2000.000000 | Precio BD Destino:       0.000000
+------------------------------------------------------------------------------------------
+
+[14:26:48 PM] [PRECIOS CORREGIDOS] BDOrigen: 10071_HECHIZO_DEP_TEST1, DocEntryOrigen: 5527 | BDDestino: 10071_HOGAR_IDEAL_TEST, DocEntryDestino: 1589 | Líneas: 4
