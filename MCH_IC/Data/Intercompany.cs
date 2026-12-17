@@ -1519,6 +1519,8 @@ namespace Inter_Hechiz.Data
                                      WHERE ""CANCELED"" = 'N' AND ""DocStatus"" = 'C' AND  ""U_Estado"" = 'N' AND DF.""BaseType"" = 13 AND ( ""U_OrigenIntercompany"" = '{BdDest}' OR ""CardCode""  = '{CardCode}') ";
 
 
+
+
                 QueryNC = $@"SELECT 
                                   ""DocEntry""  AS ""U_DocEntryOrigen""
                                  ,""DocNum""    AS ""U_DocNumOrigen""
@@ -1609,10 +1611,12 @@ namespace Inter_Hechiz.Data
 
                                         foreach (var item in JArrayDetalle)
                                         {
+                                            string ItemCode = item["ItemCode"].ToString();
                                             var obj = (JObject)item;
                                             item["BaseType"] = 18;
                                             item["BaseEntry"] = DOcEntryFactProve;
-
+                                            
+                                            item["BaseLine"] = ConsultarBaseline(conn, DOcEntryFactProve, BdDest, ItemCode);
                                         }
 
                                         JsonObject.Add(new JProperty("DocumentLines", JArrayDetalle));
@@ -4948,6 +4952,41 @@ namespace Inter_Hechiz.Data
             catch (Exception ex)
             {
                 objRegistraLog.Graba($"Error al consultar el DocbaseEntry: {Entry}, en la tabla: {tabla} ,en la base: {dborigen}, en el método ConsultarDocEntry: {ex.Message}");
+                return 0;
+            }
+
+        }
+
+
+        /// <summary>
+        /// Consulta el número de linea de la factura de proveedor para agregalo en la NC como BaseLine
+        /// </summary>
+        /// <param name="conn"></param>
+        /// <param name="EntryFactProve"></param>
+        /// <param name="Destinon"></param>
+        /// <param name="ItemCode"></param>
+        /// <returns></returns>
+        private static int ConsultarBaseline(OdbcConnection conn, int EntryFactProve, string Destinon, string ItemCode)
+        {
+            int DocEntry = 0;
+
+            try
+            {
+                string queryVend = $"SELECT \"LineNum\" FROM \"{Destinon}\".\"PCH1\" WHERE \"DocEntry\" = {EntryFactProve} AND  \"ItemCode\" = '{ItemCode}'";
+                OdbcCommand Cm = new OdbcCommand(queryVend, conn);
+                using (OdbcDataReader dtr = Cm.ExecuteReader())
+                {
+                    while (dtr.Read())
+                    {
+                        DocEntry = Convert.ToInt32(dtr["LineNum"]);
+                    }
+                }
+
+                return DocEntry;
+            }
+            catch (Exception ex)
+            {
+                objRegistraLog.Graba($"Error al consultar el número de linea en la factura de proveedor para crear la NC, Destino {Destinon} Entry Factura {EntryFactProve} en el método ConsultarBaseline: {ex.Message}");
                 return 0;
             }
 

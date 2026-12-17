@@ -628,7 +628,7 @@ namespace Inter_Hechiz
             Data.Intercompany.ProcesarFacturaProveEnSucursales("metropoli", Conexion.token_metropoli);
 
             #endregion
-
+            
             #region  Procesa las NC de deudor de Hechizo como factura de prove en las sucursales
 
             Data.Intercompany.ProcesarNotasCredProveEnSucursales("hogar", Conexion.token_hogarn);
