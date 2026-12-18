@@ -1519,8 +1519,6 @@ namespace Inter_Hechiz.Data
                                      WHERE ""CANCELED"" = 'N' AND ""DocStatus"" = 'C' AND  ""U_Estado"" = 'N' AND DF.""BaseType"" = 13 AND ( ""U_OrigenIntercompany"" = '{BdDest}' OR ""CardCode""  = '{CardCode}') ";
 
 
-
-
                 QueryNC = $@"SELECT 
                                   ""DocEntry""  AS ""U_DocEntryOrigen""
                                  ,""DocNum""    AS ""U_DocNumOrigen""
@@ -1537,7 +1535,7 @@ namespace Inter_Hechiz.Data
                                  ,""U_OrigenIntercompany""
                                  ,""NumAtCard"" AS ""NumAtCard""
                                  FROM {BdDest}.OPCH 
-                                 EF WHERE ""CANCELED"" = 'N'  AND ""DocStatus"" = 'O' AND ""DocEntry"" = ? ";//,""SlpCode"" AS ""SalesPersonCode""
+                                 EF WHERE ""CANCELED"" = 'N'  AND ""DocStatus"" = 'O'  AND ""DocEntry"" = ? ";//,""SlpCode"" AS ""SalesPersonCode"" 
 
                 QueryDetNC = $@"SELECT 
                                  ""ItemCode""
@@ -1548,7 +1546,7 @@ namespace Inter_Hechiz.Data
                                 ,""LineNum""AS ""BaseLine""
                                 ,""PriceBefDi"" AS ""UnitPrice""
                                 ,""Price"" AS ""Price""
-                                FROM {BdHechizo}.RIN1 WHERE ""DocEntry"" = ? ";
+                                FROM {BdDest}.PCH1 WHERE ""DocEntry"" = ? ";
 
                 using (OdbcConnection conn = new OdbcConnection(Conexion.strCon))
                 {
@@ -1601,7 +1599,7 @@ namespace Inter_Hechiz.Data
                                         JArray JArrayDetalle = new JArray();
 
                                         OdbcCommand cmc = new OdbcCommand(QueryDetNC, conn);
-                                        cmc.Parameters.Add(new OdbcParameter("@num", En_Entry));
+                                        cmc.Parameters.Add(new OdbcParameter("@num", DOcEntryFactProve));
 
                                         using (OdbcDataReader dtr = cmc.ExecuteReader())
                                         {
@@ -1615,8 +1613,7 @@ namespace Inter_Hechiz.Data
                                             var obj = (JObject)item;
                                             item["BaseType"] = 18;
                                             item["BaseEntry"] = DOcEntryFactProve;
-                                            
-                                            item["BaseLine"] = ConsultarBaseline(conn, DOcEntryFactProve, BdDest, ItemCode);
+                                           
                                         }
 
                                         JsonObject.Add(new JProperty("DocumentLines", JArrayDetalle));
@@ -4957,40 +4954,6 @@ namespace Inter_Hechiz.Data
 
         }
 
-
-        /// <summary>
-        /// Consulta el número de linea de la factura de proveedor para agregalo en la NC como BaseLine
-        /// </summary>
-        /// <param name="conn"></param>
-        /// <param name="EntryFactProve"></param>
-        /// <param name="Destinon"></param>
-        /// <param name="ItemCode"></param>
-        /// <returns></returns>
-        private static int ConsultarBaseline(OdbcConnection conn, int EntryFactProve, string Destinon, string ItemCode)
-        {
-            int DocEntry = 0;
-
-            try
-            {
-                string queryVend = $"SELECT \"LineNum\" FROM \"{Destinon}\".\"PCH1\" WHERE \"DocEntry\" = {EntryFactProve} AND  \"ItemCode\" = '{ItemCode}'";
-                OdbcCommand Cm = new OdbcCommand(queryVend, conn);
-                using (OdbcDataReader dtr = Cm.ExecuteReader())
-                {
-                    while (dtr.Read())
-                    {
-                        DocEntry = Convert.ToInt32(dtr["LineNum"]);
-                    }
-                }
-
-                return DocEntry;
-            }
-            catch (Exception ex)
-            {
-                objRegistraLog.Graba($"Error al consultar el número de linea en la factura de proveedor para crear la NC, Destino {Destinon} Entry Factura {EntryFactProve} en el método ConsultarBaseline: {ex.Message}");
-                return 0;
-            }
-
-        }
 
         /// <summary>
         /// Consultar el docentry Origen de los docuemnetos
