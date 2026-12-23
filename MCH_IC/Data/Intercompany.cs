@@ -767,6 +767,7 @@ namespace Inter_Hechiz.Data
                                                     ,""BaseEntry""
                                                     ,""LineNum""AS ""BaseLine""
                                                     ,""LineNum""
+                                                    ,""LineNum"" AS ""U_DocLineOrigen""
                                                     ,""Price"" AS ""UnitPrice""
                                                     FROM {BDConsulta2}.{tablaConsulta2} 
                                                     WHERE ""DocEntry"" = ? ";
@@ -1717,7 +1718,8 @@ namespace Inter_Hechiz.Data
                                 ,""Quantity""                             
                                 ,""TaxCode""
                                 ,""LineTotal""
-                                ,""LineNum""                               
+                                ,""LineNum""
+                                ,""LineNum"" AS ""U_DocLineOrigen""
                                 ,""Price"" AS ""UnitPrice""
                                 FROM ""{BdHechizo}"".RDR1
                                 WHERE ""DocEntry"" = ? ";
@@ -1767,6 +1769,9 @@ namespace Inter_Hechiz.Data
                                             JArrayDetalle = CrearObjetoJson2(dtr);
                                         }
 
+                                        // Los numeros de linea que se envian son los de la OrdCompra destino, no los del origen
+                                        AsignarLineasDestino(JArrayDetalle, LeerLineasOrdCompraDestino(conn, EntryActualizar, BdDest));
+
                                         JsonObject.Add(new JProperty("DocumentLines", JArrayDetalle));
 
                                         var myjs = JsonObject.ToString();
@@ -1775,9 +1780,8 @@ namespace Inter_Hechiz.Data
 
                                         if (resul == 0) // Caso que inserto
                                         {
-                                            // SAP deja en 0 el precio de las líneas existentes cuyo artículo cambió; se valida y corrige de inmediato
-                                            string errorPrecios;
-                                            bool preciosOk = ValidarYCorregirPreciosOrdCompra(EntryActualizar, En_Entry, JArrayDetalle, conn, BdHechizo, BdDest, tokenDestino, UrlServiceLayer, out errorPrecios);
+                                            // Comprueba que cada linea haya quedado en la OrdCompra con su articulo y precio
+                                            string errorLineas = ValidarLineasOrdCompra(EntryActualizar, En_Entry, JArrayDetalle, conn, BdHechizo, BdDest);
 
                                             #region Consultar si hay en el campo de error mensaje de error previo
 
@@ -1797,9 +1801,9 @@ namespace Inter_Hechiz.Data
 
                                             #endregion
 
-                                            string msg = preciosOk
+                                            string msg = string.IsNullOrEmpty(errorLineas)
                                                 ? "OrdComp Actualizada con éxito" + (string.IsNullOrEmpty(errorPrevio) ? "" : ", " + errorPrevio)
-                                                : "OrdComp Actualizada pero con ERROR DE PRECIOS, revisar la OrdCompra destino: " + errorPrecios.Replace("'", "");
+                                                : "OrdComp Actualizada pero con ERROR EN LINEAS, revisar la OrdCompra destino: " + errorLineas.Replace("'", "");
 
                                             string query = $"UPDATE  \"{BdHechizo}\".\"ORDR\" SET \"U_Actualiza\" = 'N', \"U_ComentarioError\" = '{msg}'  WHERE \"DocEntry\" = {En_Entry} ";
                                             OdbcCommand cmand = new OdbcCommand(query, conn);
@@ -5733,6 +5737,7 @@ namespace Inter_Hechiz.Data
                                         ""LineNum""
                                        ,""ItemCode""
                                        ,""Price"" AS ""UnitPrice""
+                                       ,""U_DocLineOrigen""
                                        FROM ""{bdDestino}"".POR1
                                        WHERE ""DocEntry"" = ?
                                        ORDER BY ""LineNum""";
@@ -5750,7 +5755,8 @@ namespace Inter_Hechiz.Data
                     {
                         LineNum = rdr.GetInt32(rdr.GetOrdinal("LineNum")),
                         ItemCode = rdr["ItemCode"].ToString(),
-                        UnitPrice = rdr.GetDecimal(rdr.GetOrdinal("UnitPrice"))
+                        UnitPrice = rdr.GetDecimal(rdr.GetOrdinal("UnitPrice")),
+                        U_DocLineOrigen = int.TryParse(rdr["U_DocLineOrigen"].ToString(), out int lineaOrigen) ? lineaOrigen : (int?)null
                     });
                 }
             }
@@ -5759,164 +5765,92 @@ namespace Inter_Hechiz.Data
         }
 
         /// <summary>
-        /// Después del PATCH de actualización verifica que los precios de la OrdCompra destino coincidan con el origen y,
-        /// si hay diferencias (SAP deja en 0 el precio de las líneas existentes cuyo artículo cambió), las corrige de inmediato
-        /// con un segundo PATCH que envía solo el UnitPrice, sin B1S-ReplaceCollectionsOnPatch.
+        /// Cambia el LineNum de cada línea a enviar por el de la OrdCompra destino. Una línea conserva su número solo si el artículo
+        /// es el mismo; si el artículo es nuevo recibe un número que no existe, para que SAP la cree como línea nueva
+        /// (al cambiar el artículo sobre una línea existente SAP deja el precio en 0). Las líneas destino que no se envían se eliminan.
         /// </summary>
-        /// <returns>true si al final los precios coinciden; false con el detalle en errorPrecios</returns>
-        private static bool ValidarYCorregirPreciosOrdCompra(int entryActualizar, int enEntryOrig, JArray sentLines, OdbcConnection conn, string bdOrigen, string bdDestino, string tokenDestino, string urlServiceLayer, out string errorPrecios)
+        private static void AsignarLineasDestino(JArray lineasEnviar, List<SapDocumentLine> lineasDestino)
         {
-            errorPrecios = string.Empty;
+            var disponibles = new List<SapDocumentLine>(lineasDestino);
+            var pendientes = new List<JObject>();
+            int siguienteLinea = lineasDestino.Any() ? lineasDestino.Max(l => l.LineNum) + 1 : 0;
 
-            try
+            // 1. Misma línea de origen y mismo artículo
+            foreach (JObject linea in lineasEnviar.OfType<JObject>())
             {
-                List<DiferenciaPrecio> diferencias = ComparePricesAndLogActualizacion(entryActualizar, enEntryOrig, sentLines, conn, bdOrigen, bdDestino);
+                string itemCode = linea["ItemCode"].ToString();
+                int lineaOrigen = linea["U_DocLineOrigen"].ToObject<int>();
 
-                if (diferencias == null)
+                SapDocumentLine destino = disponibles.FirstOrDefault(d => d.U_DocLineOrigen == lineaOrigen && d.ItemCode == itemCode);
+
+                if (destino == null)
                 {
-                    errorPrecios = "No fue posible verificar los precios de la OrdCompra destino";
-                    return false;
+                    pendientes.Add(linea);
+                    continue;
                 }
 
-                if (!diferencias.Any())
-                    return true;
-
-                // El segundo PATCH, sin ReplaceCollections, actualiza la colección por posición: un objeto por cada línea del destino,
-                // vacío en las que no se tocan y con LineNum + UnitPrice en las que se corrigen
-                List<SapDocumentLine> lineasDestino = LeerLineasOrdCompraDestino(conn, entryActualizar, bdDestino);
-
-                JArray lineasPatch = new JArray();
-                foreach (SapDocumentLine lineaDest in lineasDestino)
-                {
-                    DiferenciaPrecio dif = diferencias.FirstOrDefault(d => d.LineNum == lineaDest.LineNum);
-
-                    if (dif == null)
-                        lineasPatch.Add(new JObject());
-                    else
-                        lineasPatch.Add(new JObject { { "LineNum", dif.LineNum }, { "UnitPrice", dif.PrecioEsperado } });
-                }
-
-                JObject jsonPrecios = new JObject { { "DocumentLines", lineasPatch } };
-
-                int resPrecios = EnviaSapPorBasicAuth("PATCH", jsonPrecios, urlServiceLayer + $"PurchaseOrders({entryActualizar})", tokenDestino, "N");
-
-                if (resPrecios != 0)
-                {
-                    errorPrecios = $"Falló la corrección de precios ({string.Join("; ", diferencias.Select(d => $"línea {d.LineNum} {d.ItemCode}"))}): {RR}";
-                    objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ERROR] Corrección de precios BDOrigen: {bdOrigen}, DocEntryOrigen: {enEntryOrig} | BDDestino: {bdDestino}, DocEntryDestino: {entryActualizar}: {RR}");
-                    return false;
-                }
-
-                // Verificación final contra POR1
-                List<DiferenciaPrecio> pendientes = ComparePricesAndLogActualizacion(entryActualizar, enEntryOrig, sentLines, conn, bdOrigen, bdDestino, "TRAS CORRECCION");
-
-                if (pendientes == null || pendientes.Any())
-                {
-                    errorPrecios = pendientes == null
-                        ? "No fue posible verificar los precios tras la corrección"
-                        : "Persisten diferencias de precio tras la corrección: " + string.Join("; ", pendientes.Select(d => $"línea {d.LineNum} {d.ItemCode} esperado {d.PrecioEsperado:F6} obtenido {d.PrecioObtenido:F6}"));
-                    return false;
-                }
-
-                objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [PRECIOS CORREGIDOS] BDOrigen: {bdOrigen}, DocEntryOrigen: {enEntryOrig} | BDDestino: {bdDestino}, DocEntryDestino: {entryActualizar} | Líneas: {string.Join(", ", diferencias.Select(d => d.LineNum))}");
-                return true;
+                linea["LineNum"] = destino.LineNum;
+                disponibles.Remove(destino);
             }
-            catch (Exception ex)
+
+            // 2. Mismo artículo (OrdCompra creadas sin U_DocLineOrigen); si no existe, es una línea nueva
+            foreach (JObject linea in pendientes)
             {
-                errorPrecios = "Error validando/corrigiendo precios: " + ex.Message;
-                objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ERROR] ValidarYCorregirPreciosOrdCompra EntryActualizar {entryActualizar}, BdOrig {bdOrigen} | BdDest {bdDestino}: {ex.Message}");
-                return false;
+                SapDocumentLine destino = disponibles.FirstOrDefault(d => d.ItemCode == linea["ItemCode"].ToString());
+
+                if (destino == null)
+                {
+                    linea["LineNum"] = siguienteLinea++;
+                    continue;
+                }
+
+                linea["LineNum"] = destino.LineNum;
+                disponibles.Remove(destino);
             }
         }
 
         /// <summary>
-        /// Compara los precios enviados contra POR1 del destino y los registra en el log. Devuelve las diferencias, o null si no se pudo verificar.
+        /// Verifica contra POR1, por U_DocLineOrigen, que la OrdCompra destino quedó con las líneas, artículos y precios enviados
         /// </summary>
-        private static List<DiferenciaPrecio> ComparePricesAndLogActualizacion(int entryActualizar, int enEntryOrig, JArray sentLines, OdbcConnection conn, string bdOrigen, string bdDestino, string etapa = "ACTUALIZACION")
+        /// <returns>Vacío si todo coincide; si no, el detalle de las diferencias</returns>
+        private static string ValidarLineasOrdCompra(int entryActualizar, int enEntryOrig, JArray sentLines, OdbcConnection conn, string bdOrigen, string bdDestino)
         {
             const int PRICE_DECIMALS = 6;
 
             try
             {
-                // Consultar líneas actualizadas directamente desde BD destino
-                List<SapDocumentLine> responseLines = LeerLineasOrdCompraDestino(conn, entryActualizar, bdDestino);
+                List<SapDocumentLine> lineasDestino = LeerLineasOrdCompraDestino(conn, entryActualizar, bdDestino);
+                var errores = new List<string>();
 
-                if (!responseLines.Any())
+                foreach (JObject linea in sentLines.OfType<JObject>())
                 {
-                    objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ADVERTENCIA] " +
-                        $"ActualizarComparacion EntryActualizar {entryActualizar}, BdDest: {bdDestino}: " +
-                        $"No se encontraron líneas en BD destino. BdOrig: {bdOrigen}, DocEntryOrigen {enEntryOrig}");
-                    return null;
+                    string itemCode = linea["ItemCode"].ToString();
+                    int lineaOrigen = linea["U_DocLineOrigen"].ToObject<int>();
+                    decimal precio = linea["UnitPrice"]?.ToObject<decimal>() ?? 0;
+
+                    SapDocumentLine destino = lineasDestino.FirstOrDefault(d => d.U_DocLineOrigen == lineaOrigen);
+
+                    if (destino == null)
+                        errores.Add($"línea origen {lineaOrigen} {itemCode} no está en el destino");
+                    else if (destino.ItemCode != itemCode)
+                        errores.Add($"línea origen {lineaOrigen} esperado {itemCode} obtenido {destino.ItemCode}");
+                    else if (Math.Round(precio, PRICE_DECIMALS) != Math.Round(destino.UnitPrice, PRICE_DECIMALS))
+                        errores.Add($"línea origen {lineaOrigen} {itemCode} precio esperado {precio:F6} obtenido {destino.UnitPrice:F6}");
                 }
 
-                // Diccionario indexado por LineNum
-                var destByLineNum = responseLines.ToDictionary(l => l.LineNum, l => l);
+                if (lineasDestino.Count != sentLines.Count)
+                    errores.Add($"cantidad de líneas esperada {sentLines.Count} obtenida {lineasDestino.Count}");
 
-                var differences = new List<string>();
-                var diferenciasPrecio = new List<DiferenciaPrecio>();
+                if (!errores.Any())
+                    return string.Empty;
 
-                foreach (var sentLine in sentLines)
-                {
-                    string itemCode = sentLine["ItemCode"]?.ToString();
-                    decimal sentPrice = sentLine["UnitPrice"]?.ToObject<decimal>() ?? 0;
-                    int lineNum = sentLine["LineNum"]?.ToObject<int>() ?? -1;
-
-                    if (lineNum == -1)
-                    {
-                        objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ADVERTENCIA] " +
-                            $"EntryActualizar {entryActualizar}, BdDest: {bdDestino}: " +
-                            $"ItemCode {itemCode} no tiene LineNum, se omite. BdOrig: {bdOrigen}, DocEntryOrigen {enEntryOrig}");
-                        continue;
-                    }
-
-                    if (!destByLineNum.TryGetValue(lineNum, out SapDocumentLine destLine))
-                    {
-                        objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ADVERTENCIA] " +
-                            $"EntryActualizar {entryActualizar}, BdDest: {bdDestino}: " +
-                            $"LineNum {lineNum} ItemCode {itemCode} no se encontró en BD destino. BdOrig: {bdOrigen}, DocEntryOrigen {enEntryOrig}");
-                        continue;
-                    }
-
-                    bool sonDiferentes = Math.Round(sentPrice, PRICE_DECIMALS) != Math.Round(destLine.UnitPrice, PRICE_DECIMALS);
-
-                    if (sonDiferentes)
-                    {
-                        differences.Add(
-                            $"  LineNum: {lineNum,4} | ItemCode: {itemCode,-20} | " +
-                            $"Precio enviado: {sentPrice,14:F6} | Precio BD Destino: {destLine.UnitPrice,14:F6}"
-                        );
-
-                        diferenciasPrecio.Add(new DiferenciaPrecio
-                        {
-                            LineNum = lineNum,
-                            ItemCode = itemCode,
-                            PrecioEsperado = sentPrice,
-                            PrecioObtenido = destLine.UnitPrice
-                        });
-                    }
-                }
-
-                if (differences.Any())
-                {
-                    var sb = new StringBuilder();
-                    sb.AppendLine($"[{DateTime.Now:HH:mm:ss tt}] [DIFERENCIA DE PRECIOS - {etapa}] " +
-                                  $"BDOrigen: {bdOrigen}, DocEntryOrigen: {enEntryOrig} | " +
-                                  $"BDDestino: {bdDestino}, DocEntryDestino: {entryActualizar}");
-
-                    foreach (var diff in differences)
-                        sb.AppendLine(diff);
-
-                    sb.AppendLine(new string('-', 90));
-                    objRegistraLog.Graba(sb.ToString());
-                }
-
-                return diferenciasPrecio;
+                objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [DIFERENCIA EN LINEAS - ACTUALIZACION] BDOrigen: {bdOrigen}, DocEntryOrigen: {enEntryOrig} | BDDestino: {bdDestino}, DocEntryDestino: {entryActualizar} | {string.Join("; ", errores)}");
+                return string.Join("; ", errores);
             }
             catch (Exception ex)
             {
-                objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ERROR] ComparePricesAndLogActualizacion " +
-                    $"EntryActualizar {entryActualizar}, BdOrig {bdOrigen} | BdDest {bdDestino}: {ex.Message}");
-                return null;
+                objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ERROR] ValidarLineasOrdCompra EntryActualizar {entryActualizar}, BdOrig {bdOrigen} | BdDest {bdDestino}: {ex.Message}");
+                return "No fue posible verificar las líneas: " + ex.Message;
             }
         }
 
@@ -8578,14 +8512,8 @@ namespace Inter_Hechiz.Data
         public int LineNum { get; set; }
         public string ItemCode { get; set; }
         public decimal UnitPrice { get; set; }
+        public int? U_DocLineOrigen { get; set; }
     }
 
-    public class DiferenciaPrecio
-    {
-        public int LineNum { get; set; }
-        public string ItemCode { get; set; }
-        public decimal PrecioEsperado { get; set; }
-        public decimal PrecioObtenido { get; set; }
-    }
 
 }
