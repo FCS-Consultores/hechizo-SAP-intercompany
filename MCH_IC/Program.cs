@@ -569,15 +569,15 @@ namespace Inter_Hechiz
             Data.Intercompany.ProcesarSolictComp("metropoli", Conexion.token_hechizo);
 
             #endregion
-          
+         
 
             #region Convertir todas las solicitudes de compra a OrdVenta  (Proceso interno Hechizo, no es entre demás empresas)
 
             Data.Intercompany.ProcesarEnOrdVentaHechizo(Conexion.token_hechizo);
 
             #endregion
-
-
+            
+            
             #region Procesa las ord venta de Hechizo a Ord Compra en las sucursales (tomando como documento base las solicitudes de la sucursal de destino)
 
             Data.Intercompany.ProcesarEnOrdCompra("hogar", Conexion.token_hogarn);
@@ -592,10 +592,9 @@ namespace Inter_Hechiz
             Data.Intercompany.ProcesarEnOrdCompra("jjmax", Conexion.token_jjmax);
             Data.Intercompany.ProcesarEnOrdCompra("metropoli", Conexion.token_metropoli);
 
-            //Data.Intercompany.ProcesarEnOrdCompraV2("desampa", Conexion.token_desampa); 
-
             #endregion
-                         
+             
+
             #region Replica la actualización de las ordVenta de Hechizo en las OrdCompra en las sucursales
 
             Data.Intercompany.ActualizarEnOrdCompra("hogar", Conexion.token_hogarn);
@@ -611,7 +610,7 @@ namespace Inter_Hechiz
             Data.Intercompany.ActualizarEnOrdCompra("metropoli", Conexion.token_metropoli);
 
             #endregion
-          
+            
 
             #region Procesa las Facturas de deudor de Hechizo como factura de prove en las sucursales
 
@@ -628,13 +627,13 @@ namespace Inter_Hechiz
             Data.Intercompany.ProcesarFacturaProveEnSucursales("metropoli", Conexion.token_metropoli);
 
             #endregion
-         
-                 
+
+
             #region  Procesa las NC de deudor de Hechizo como factura de prove en las sucursales
 
             Data.Intercompany.ProcesarNotasCredProveEnSucursales("hogar", Conexion.token_hogarn);
             Data.Intercompany.ProcesarNotasCredProveEnSucursales("sur", Conexion.token_sur);
-            Data.Intercompany.ProcesarNotasCredProveEnSucursalesV1("omdo", Conexion.token_omdo);
+            Data.Intercompany.ProcesarNotasCredProveEnSucursales("omdo", Conexion.token_omdo);
             Data.Intercompany.ProcesarNotasCredProveEnSucursales("nedn", Conexion.token_nedn);
             Data.Intercompany.ProcesarNotasCredProveEnSucursales("flores", Conexion.token_flores);
             Data.Intercompany.ProcesarNotasCredProveEnSucursales("vital", Conexion.token_vital);
