@@ -1216,11 +1216,6 @@ namespace Inter_Hechiz.Data
                                             if (OrdComp.Read())
                                             {
                                                 JsonObject = CrearObjetoJson(OrdComp);
-
-                                                JsonObject["U_OrigenIntercompany"] = BdHechizo;
-                                                JsonObject["U_DocEntryOrigen"] = En_Entry;
-                                                JsonObject["U_DocNumOrigen"] = DocNum;
-                                                JsonObject["Series"] = ConsultarSeries(conn, "Primario", 18, BdDest, "--");
                                             }
                                             else
                                             {
@@ -1228,6 +1223,26 @@ namespace Inter_Hechiz.Data
                                             }
 
                                         }
+
+                                        // La factura de proveedor sale de la OrdCompra, por eso debe coincidir con lo facturado en Hechizo
+                                        string docNumOrdCompra = JsonObject["U_DocNumOrigen"].ToString();
+                                        string diferencias = CompararFactDeudorConOrdCompra(conn, En_Entry, BaseEntry, BdHechizo, DOcEntryOrdCompra, BdDest);
+
+                                        if (!string.IsNullOrEmpty(diferencias))
+                                        {
+                                            string motivo = $"No se creo la factura de proveedor porque la factura de deudor no coincide con la orden de compra {docNumOrdCompra}. {diferencias}";
+                                            string query = $"UPDATE  \"{BdHechizo}\".\"OINV\" SET \"U_ComentarioError\" = '{motivo.Replace("'", "")}', \"U_Estado\" = 'Y' WHERE \"DocEntry\" = {En_Entry}";
+                                            OdbcCommand cmand = new OdbcCommand(query, conn);
+                                            OdbcDataReader dr1 = cmand.ExecuteReader();
+
+                                            objRegistraLog.Graba($"[{DateTime.Now.ToString("HH:mm:ss tt")}] BD {BdDest}, factura deudor {DocNum}: {motivo}");
+                                            continue;
+                                        }
+
+                                        JsonObject["U_OrigenIntercompany"] = BdHechizo;
+                                        JsonObject["U_DocEntryOrigen"] = En_Entry;
+                                        JsonObject["U_DocNumOrigen"] = DocNum;
+                                        JsonObject["Series"] = ConsultarSeries(conn, "Primario", 18, BdDest, "--");
 
                                         JArray JArrayDetalle = new JArray();
 
@@ -1484,9 +1499,9 @@ namespace Inter_Hechiz.Data
         {
             string BdHechizo = string.Empty;
             string BdDest = string.Empty;
-            string QueryFactNC = string.Empty; ///consulta por las facturas relacionadas 
+            string QueryFactNC = string.Empty; ///consulta por las facturas relacionadas
             string QueryNC = string.Empty; // consulta por las ordenes de compra que se convertiran en facturas de proveedor
-            string QueryDetNC = string.Empty; // En este caso consulta las lineas de el origen ya que pueden cambiar sus lineas y sus cantidades
+            string QueryFechasNC = string.Empty; // fechas y comentarios de la NC de deudor de origen
 
             int resul = 0;
 
@@ -1528,7 +1543,7 @@ namespace Inter_Hechiz.Data
                                  ,""DocDate""
                                  ,""DiscPrcnt"" AS ""DiscountPercent""
                                  ,""DocDueDate""
-                                 ,""TaxDate""                                 
+                                 ,""TaxDate""
                                  ,""DocCur""
                                  ,""DocRate""
                                  ,""GroupNum"" AS ""PaymentGroupCode""
@@ -1538,16 +1553,12 @@ namespace Inter_Hechiz.Data
                                  FROM {BdDest}.OPCH 
                                  EF WHERE ""CANCELED"" = 'N'  AND ""DocStatus"" = 'O'  AND ""DocEntry"" = ? ";//,""SlpCode"" AS ""SalesPersonCode"" 
 
-                QueryDetNC = $@"SELECT 
-                                 ""ItemCode""
-                                ,""Quantity""                               
-                                ,""TaxCode""
-                                ,""BaseType""
-                                ,""BaseEntry""
-                                ,""LineNum""AS ""BaseLine""
-                                ,""PriceBefDi"" AS ""UnitPrice""
-                                ,""Price"" AS ""Price""
-                                FROM {BdDest}.PCH1 WHERE ""DocEntry"" = ? ";
+                QueryFechasNC = $@"SELECT
+                                  ""DocDate""
+                                 ,""DocDueDate""
+                                 ,""TaxDate""
+                                 ,""Comments""
+                                 FROM {BdHechizo}.ORIN WHERE ""DocEntry"" = ? ";
 
                 using (OdbcConnection conn = new OdbcConnection(Conexion.strCon))
                 {
@@ -1572,6 +1583,20 @@ namespace Inter_Hechiz.Data
                                     int BaseEntry = Convert.ToInt32(dr["BaseEntry"]);
 
                                     int DOcEntryFactProve = ConsultarDocEntry(conn, BaseEntry, BdHechizo, "OINV");
+
+                                    // U_DocEntryDestino puede traer la OrdCompra (SAP lo copia de la OrdVenta) si la factura de
+                                    // proveedor no se llego a crear; ese numero podria ser de otra factura de proveedor sin relacion
+                                    if (!EsFacturaProveDeFactDeudor(conn, DOcEntryFactProve, BdDest, BaseEntry, BdHechizo))
+                                    {
+                                        string motivo = "No se creo la NC de proveedor porque la factura de deudor no tiene factura de proveedor creada";
+                                        string query = $"UPDATE  \"{BdHechizo}\".\"ORIN\" SET \"U_ComentarioError\" = '{motivo}', \"U_Estado\" = 'Y' WHERE \"DocEntry\" = {En_Entry}";
+                                        OdbcCommand cmand = new OdbcCommand(query, conn);
+                                        OdbcDataReader dr1 = cmand.ExecuteReader();
+
+                                        objRegistraLog.Graba($"[{DateTime.Now.ToString("HH:mm:ss tt")}] BD {BdDest}, NC deudor {DocNum}: {motivo}");
+                                        continue;
+                                    }
+
                                     bool StatusDoc = ConsultarStatusDoc(conn, DOcEntryFactProve, BdDest, "OPCH");
 
                                     if (DOcEntryFactProve != 0 && StatusDoc == true)
@@ -1597,24 +1622,32 @@ namespace Inter_Hechiz.Data
 
                                         }
 
-                                        JArray JArrayDetalle = new JArray();
+                                        // Fechas y comentarios son los de la NC de origen, no los de la factura de proveedor
+                                        OdbcCommand cmf = new OdbcCommand(QueryFechasNC, conn);
+                                        cmf.Parameters.Add(new OdbcParameter("@num", En_Entry));
 
-                                        OdbcCommand cmc = new OdbcCommand(QueryDetNC, conn);
-                                        cmc.Parameters.Add(new OdbcParameter("@num", DOcEntryFactProve));
-
-                                        using (OdbcDataReader dtr = cmc.ExecuteReader())
+                                        using (OdbcDataReader fechasNC = cmf.ExecuteReader())
                                         {
-
-                                            JArrayDetalle = CrearObjetoJson2(dtr);
+                                            if (fechasNC.Read())
+                                            {
+                                                foreach (JProperty campo in CrearObjetoJson(fechasNC).Properties())
+                                                {
+                                                    JsonObject[campo.Name] = campo.Value;
+                                                }
+                                            }
                                         }
 
-                                        foreach (var item in JArrayDetalle)
+                                        // Solo las lineas y cantidades de la NC de origen
+                                        JArray JArrayDetalle = ArmarLineasNCProveedor(conn, En_Entry, BaseEntry, BdHechizo, DOcEntryFactProve, BdDest, out string errorLineas);
+
+                                        if (!string.IsNullOrEmpty(errorLineas))
                                         {
-                                            string ItemCode = item["ItemCode"].ToString();
-                                            var obj = (JObject)item;
-                                            item["BaseType"] = 18;
-                                            item["BaseEntry"] = DOcEntryFactProve;
-                                           
+                                            string query = $"UPDATE  \"{BdHechizo}\".\"ORIN\" SET \"U_ComentarioError\" = 'No se creo la NC de proveedor: {errorLineas.Replace("'", "")}', \"U_Estado\" = 'Y' WHERE \"DocEntry\" = {En_Entry}";
+                                            OdbcCommand cmand = new OdbcCommand(query, conn);
+                                            OdbcDataReader dr1 = cmand.ExecuteReader();
+
+                                            objRegistraLog.Graba($"[{DateTime.Now.ToString("HH:mm:ss tt")}] No se creo la NC de proveedor en {BdDest} con el docNum NC deudor {DocNum}: {errorLineas}");
+                                            continue;
                                         }
 
                                         JsonObject.Add(new JProperty("DocumentLines", JArrayDetalle));
@@ -1697,6 +1730,11 @@ namespace Inter_Hechiz.Data
                 BdDest = ConsultarBD(bdDestino);
                 string CardCode = ConsultarCardCode(bdDestino.ToUpper());
 
+                // Se actualizan las OrdVenta abiertas con U_Actualiza = Y.
+                // Excepcion: la OrdVenta ya se cerro porque se facturo, pero su factura de deudor esta pendiente de
+                // convertirse en factura de proveedor (U_Estado = N). No se usa U_DocEntryDestino porque SAP lo copia de la OrdVenta.
+                // Hay que actualizar la OrdCompra antes de facturarla.
+                // Las OrdVenta cerradas antiguas no entran porque su factura de deudor ya tiene U_Estado = Y.
                 QueryOrdComp = $@"SELECT 
                                 ""DocEntry"" 
                                 ,""DocNum"" 
@@ -1711,7 +1749,12 @@ namespace Inter_Hechiz.Data
                                 ,""GroupNum"" AS ""PaymentGroupCode""
                                 ,""U_DocEntryDestino""
                                 FROM ""{BdHechizo}"".ORDR
-                                EF WHERE ""CANCELED"" = 'N' AND ""DocStatus"" = 'O'  AND ""U_Actualiza"" = 'Y' AND ""CardCode"" = '{CardCode}' ";//,""TrnspCode"" AS ""TransportationCode""
+                                EF WHERE ""CANCELED"" = 'N' AND ""U_Actualiza"" = 'Y' AND ""CardCode"" = '{CardCode}'
+                                AND (""DocStatus"" = 'O'
+                                     OR EXISTS (SELECT 1 FROM ""{BdHechizo}"".OINV F
+                                                JOIN ""{BdHechizo}"".INV1 L ON F.""DocEntry"" = L.""DocEntry""
+                                                WHERE L.""BaseType"" = 17 AND L.""BaseEntry"" = EF.""DocEntry""
+                                                AND F.""CANCELED"" = 'N' AND F.""DocStatus"" = 'O' AND F.""U_Estado"" = 'N')) ";//,""TrnspCode"" AS ""TransportationCode""
 
                 QueryDetComp = $@"SELECT 
                                 ""ItemCode""
@@ -1809,9 +1852,9 @@ namespace Inter_Hechiz.Data
                                             OdbcCommand cmand = new OdbcCommand(query, conn);
                                             OdbcDataReader dr1 = cmand.ExecuteReader();
 
-                                            string jsComprimido = CompactJson(myjs);
-                                            objRegistraLog.GrabaJson("");
-                                            objRegistraLog.GrabaJson($"[{DateTime.Now.ToString("HH:mm:ss tt")}] BDOrigen: {BdHechizo} DEntryOrg {En_Entry}, DNumOrg {DocNum} / BDDestino {BdDest}, DEntryDest {EntryActualizar} / Json: {jsComprimido} ");
+                                            //string jsComprimido = CompactJson(myjs);
+                                            //objRegistraLog.GrabaJson("");
+                                            //objRegistraLog.GrabaJson($"[{DateTime.Now.ToString("HH:mm:ss tt")}] BDOrigen: {BdHechizo} DEntryOrg {En_Entry}, DNumOrg {DocNum} / BDDestino {BdDest}, DEntryDest {EntryActualizar} / Json: {jsComprimido} ");
                                         }
                                         else
                                         {
@@ -5726,6 +5769,209 @@ namespace Inter_Hechiz.Data
             {
                 objRegistraLog.Graba($"[{DateTime.Now:HH:mm:ss tt}] [ERROR] ComparePricesAndLog DocEntryOrigen {docEntryOrigen}, BdOrig {bdOrigen}  | DocEntryDestino {docEntryDestino}, BdDest {bdDestino}: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Arma las líneas de la NC de proveedor a partir de las líneas de la NC de deudor, enlazando cada una con su línea
+        /// de la factura de proveedor:
+        /// 1. Por U_DocLineOrigen (línea de la OrdVenta) y artículo.
+        /// 2. Sin ese campo, por artículo si aparece una sola vez en la factura de deudor y en la de proveedor.
+        /// 3. Sin ese campo y con artículo repetido, por línea de la OrdCompra, artículo y cantidad.
+        /// </summary>
+        /// <param name="error">Vacío si todas las líneas se enlazaron; si no, el motivo por el cual no se debe crear la NC</param>
+        private static JArray ArmarLineasNCProveedor(OdbcConnection conn, int entryNC, int entryFactDeudor, string bdOrigen, int entryFactProve, string bdDestino, out string error)
+        {
+            List<JObject> lineasNC = LeerLineas(conn, $@"SELECT ""ItemCode"", ""Quantity"", ""PriceBefDi"", ""Price"", ""BaseType"", ""BaseEntry"", ""BaseLine""
+                                                        FROM ""{bdOrigen}"".RIN1 WHERE ""DocEntry"" = ? ORDER BY ""LineNum""", entryNC);
+
+            List<JObject> lineasFactDeudor = LeerLineas(conn, $@"SELECT ""LineNum"", ""ItemCode"", ""Quantity"", ""BaseType"", ""BaseLine""
+                                                                FROM ""{bdOrigen}"".INV1 WHERE ""DocEntry"" = ?", entryFactDeudor);
+
+            List<JObject> lineasFactProve = LeerLineas(conn, $@"SELECT ""LineNum"", ""ItemCode"", ""Quantity"", ""TaxCode"", ""BaseLine"", ""U_DocLineOrigen""
+                                                               FROM ""{bdDestino}"".PCH1 WHERE ""DocEntry"" = ?", entryFactProve);
+
+            var lineas = new JArray();
+            var errores = new List<string>();
+
+            foreach (JObject lineaNC in lineasNC)
+            {
+                string itemCode = lineaNC["ItemCode"].ToString();
+
+                if (EnteroONull(lineaNC["BaseType"]) != 13)
+                {
+                    errores.Add($"el articulo {itemCode} de la NC no viene de una factura de deudor");
+                    continue;
+                }
+
+                // Las líneas de otra factura de deudor se procesan en la vuelta de esa factura
+                if (EnteroONull(lineaNC["BaseEntry"]) != entryFactDeudor)
+                    continue;
+
+                JObject lineaFact = lineasFactDeudor.FirstOrDefault(l => EnteroONull(l["LineNum"]) == EnteroONull(lineaNC["BaseLine"]));
+
+                if (lineaFact == null)
+                {
+                    errores.Add($"no se encontro la linea de la factura de deudor del articulo {itemCode}");
+                    continue;
+                }
+
+                int? lineaOrdVenta = EnteroONull(lineaFact["BaseType"]) == 17 ? EnteroONull(lineaFact["BaseLine"]) : null;
+
+                List<JObject> mismoArticulo = lineasFactProve.Where(l => l["ItemCode"].ToString() == itemCode).ToList();
+
+                List<JObject> candidatas = mismoArticulo
+                    .Where(l => lineaOrdVenta != null && EnteroONull(l["U_DocLineOrigen"]) == lineaOrdVenta)
+                    .ToList();
+
+                if (!candidatas.Any())
+                {
+                    List<JObject> sinCampo = mismoArticulo.Where(l => EnteroONull(l["U_DocLineOrigen"]) == null).ToList();
+                    bool articuloUnico = mismoArticulo.Count == 1 && lineasFactDeudor.Count(l => l["ItemCode"].ToString() == itemCode) == 1;
+
+                    candidatas = articuloUnico
+                        ? sinCampo
+                        : sinCampo.Where(l => lineaOrdVenta != null
+                                              && EnteroONull(l["BaseLine"]) == lineaOrdVenta
+                                              && l["Quantity"].ToObject<decimal>() == lineaFact["Quantity"].ToObject<decimal>()).ToList();
+                }
+
+                if (candidatas.Count != 1)
+                {
+                    errores.Add($"el campo U_DocLineOrigen no esta lleno o no coincide en la factura de proveedor y no fue posible identificar la linea del articulo {itemCode}");
+                    continue;
+                }
+
+                lineas.Add(new JObject
+                {
+                    ["ItemCode"] = itemCode,
+                    ["Quantity"] = lineaNC["Quantity"],
+                    ["TaxCode"] = candidatas[0]["TaxCode"],
+                    ["BaseType"] = 18,
+                    ["BaseEntry"] = entryFactProve,
+                    ["BaseLine"] = candidatas[0]["LineNum"],
+                    ["UnitPrice"] = lineaNC["PriceBefDi"],
+                    ["Price"] = lineaNC["Price"]
+                });
+            }
+
+            if (!errores.Any() && lineas.Count == 0)
+                errores.Add("la NC no tiene lineas para replicar");
+
+            error = string.Join("; ", errores);
+            return lineas;
+        }
+
+        /// <summary>
+        /// Diferencia máxima permitida en el precio por unidad entre la factura de deudor y la OrdCompra. Cubre los redondeos:
+        /// en los datos de productivo nunca pasaron de 0.01, y las diferencias reales de precio son mayores a 1.
+        /// </summary>
+        private const decimal MARGEN_PRECIO = 0.10m;
+
+        /// <summary>
+        /// Freno antes de crear la factura de proveedor. La factura se arma con las líneas de la OrdCompra, así que si un cambio
+        /// de la OrdVenta no llegó a la OrdCompra, la factura de proveedor saldría distinta a lo facturado en Hechizo.
+        /// Compara la factura de deudor contra la OrdCompra destino:
+        /// - Artículos: deben ser los mismos en ambas.
+        /// - Cantidades: la suma por artículo debe ser igual.
+        /// - Precios: el precio por unidad de cada artículo no puede diferir más de MARGEN_PRECIO.
+        /// Las líneas de un mismo artículo se suman y el orden de las líneas no importa. Si la factura tiene varias OrdVenta,
+        /// solo se comparan las líneas de la OrdVenta indicada y las que no vienen de ninguna.
+        /// </summary>
+        /// <returns>Vacío si coinciden (se puede crear la factura); si no, el motivo de cada diferencia</returns>
+        private static string CompararFactDeudorConOrdCompra(OdbcConnection conn, int entryFactDeudor, int entryOrdVenta, string bdOrigen, int entryOrdCompra, string bdDestino)
+        {
+            // Lo facturado en Hechizo, agrupado por artículo (BaseType 17 = la línea viene de una OrdVenta)
+            var factura = LeerLineas(conn, $@"SELECT ""ItemCode"", ""Quantity"", ""Price"" FROM ""{bdOrigen}"".INV1
+                                              WHERE ""DocEntry"" = ? AND (IFNULL(""BaseType"", -1) <> 17 OR ""BaseEntry"" = {entryOrdVenta})", entryFactDeudor)
+                          .ToLookup(l => l["ItemCode"].ToString());
+
+            // Lo que se va a facturar en la sucursal, agrupado por artículo
+            var ordCompra = LeerLineas(conn, $@"SELECT ""ItemCode"", ""Quantity"", ""Price"" FROM ""{bdDestino}"".POR1
+                                                WHERE ""DocEntry"" = ?", entryOrdCompra)
+                            .ToLookup(l => l["ItemCode"].ToString());
+
+            // Una lista por cada tipo de diferencia, para que el aviso indique claramente el motivo
+            var soloCompra = new List<string>();
+            var soloFactura = new List<string>();
+            var otraCantidad = new List<string>();
+            var otroPrecio = new List<string>();
+
+            foreach (string itemCode in factura.Select(g => g.Key).Union(ordCompra.Select(g => g.Key)))
+            {
+                decimal cantFactura = factura[itemCode].Sum(l => l["Quantity"].ToObject<decimal>());
+                decimal cantCompra = ordCompra[itemCode].Sum(l => l["Quantity"].ToObject<decimal>());
+
+                if (!factura.Contains(itemCode))
+                    soloCompra.Add($"{itemCode} (cantidad {cantCompra:0.##})");
+                else if (!ordCompra.Contains(itemCode))
+                    soloFactura.Add($"{itemCode} (cantidad {cantFactura:0.##})");
+                else if (cantFactura != cantCompra)
+                    otraCantidad.Add($"{itemCode} (factura de deudor {cantFactura:0.##}, orden de compra {cantCompra:0.##})");
+                else
+                {
+                    // El precio solo se revisa cuando las cantidades coinciden
+                    decimal precioFactura = PrecioPorUnidad(factura[itemCode]);
+                    decimal precioCompra = PrecioPorUnidad(ordCompra[itemCode]);
+
+                    if (Math.Abs(precioFactura - precioCompra) > MARGEN_PRECIO)
+                        otroPrecio.Add($"{itemCode} (factura de deudor {precioFactura:0.00}, orden de compra {precioCompra:0.00})");
+                }
+            }
+
+            var motivos = new List<string>();
+
+            if (soloCompra.Any())
+                motivos.Add("La orden de compra tiene articulos de mas: " + string.Join(", ", soloCompra));
+            if (soloFactura.Any())
+                motivos.Add("La factura de deudor tiene articulos que la orden de compra no tiene: " + string.Join(", ", soloFactura));
+            if (otraCantidad.Any())
+                motivos.Add("Mismo articulo con otra cantidad: " + string.Join(", ", otraCantidad));
+            if (otroPrecio.Any())
+                motivos.Add("Mismo articulo con otro precio: " + string.Join(", ", otroPrecio));
+
+            return string.Join(". ", motivos);
+        }
+
+        /// <summary>
+        /// Precio por unidad de un artículo. Si está en varias líneas con precios distintos, es el promedio según la cantidad
+        /// </summary>
+        private static decimal PrecioPorUnidad(IEnumerable<JObject> lineas)
+        {
+            decimal cantidad = lineas.Sum(l => l["Quantity"].ToObject<decimal>());
+
+            return cantidad == 0
+                ? 0
+                : lineas.Sum(l => l["Quantity"].ToObject<decimal>() * l["Price"].ToObject<decimal>()) / cantidad;
+        }
+
+        /// <summary>
+        /// Confirma que la factura de proveedor destino fue creada a partir de la factura de deudor indicada,
+        /// comparando el DocEntry y el DocNum de origen que el programa guarda al crearla
+        /// </summary>
+        private static bool EsFacturaProveDeFactDeudor(OdbcConnection conn, int entryFactProve, string bdDestino, int entryFactDeudor, string bdOrigen)
+        {
+            string query = $@"SELECT P.""DocEntry""
+                              FROM ""{bdDestino}"".OPCH P
+                              JOIN ""{bdOrigen}"".OINV F ON F.""DocEntry"" = P.""U_DocEntryOrigen"" AND F.""DocNum"" = P.""U_DocNumOrigen""
+                              WHERE P.""DocEntry"" = ? AND F.""DocEntry"" = {entryFactDeudor}";
+
+            return LeerLineas(conn, query, entryFactProve).Any();
+        }
+
+        private static List<JObject> LeerLineas(OdbcConnection conn, string query, int docEntry)
+        {
+            OdbcCommand cmd = new OdbcCommand(query, conn);
+            cmd.Parameters.Add(new OdbcParameter("@entry", docEntry));
+
+            using (OdbcDataReader rdr = cmd.ExecuteReader())
+            {
+                return CrearObjetoJson2(rdr).OfType<JObject>().ToList();
+            }
+        }
+
+        private static int? EnteroONull(JToken valor)
+        {
+            return valor == null || valor.Type == JTokenType.Null ? (int?)null : valor.ToObject<int>();
         }
 
         /// <summary>
